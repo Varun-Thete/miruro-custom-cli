@@ -1595,34 +1595,45 @@ def main():
     def resolve_input(query: str) -> tuple[int | None, str | None]:
         if not query:
             return None, None
+        query = query.strip()
+        if not query:
+            return None, None
         # 1. Pure AniList ID
         if query.isdigit():
             return int(query), None
             
         import re
         
-        # 2. Extract AniList ID from info URL (e.g. miruro.bz/info/12345)
-        m_info = re.search(r'info/(\d+)', query)
-        if m_info:
-            return int(m_info.group(1)), None
-            
-        # 3. Extract Miruro UUID from URL (e.g. watch/UUID/..., anime/UUID/...)
+        # 2. Extract AniList ID or Miruro UUID from URL
+        #    Supports: /info/<id>, /info/<uuid>/<slug>, /watch/<uuid>/<slug>, /anime/<uuid>/<slug>
         miruro_uuid = query
-        m_watch = re.search(r'(?:watch|anime)/([^/?]+)', query)
-        if m_watch:
-            miruro_uuid = m_watch.group(1)
+        m_path = re.search(r'(?:^|/)(?:info|watch|anime)/([^/?#]+)', query, re.IGNORECASE)
+        if m_path:
+            extracted = m_path.group(1)
+            if extracted.isdigit():
+                return int(extracted), None
+            miruro_uuid = extracted
             
-        # 4. Resolve UUID via API
-        if len(miruro_uuid) > 20 and not miruro_uuid.isdigit():
+        # 3. Resolve UUID via API (skip unrecognized URLs containing slashes)
+        if "/" not in miruro_uuid and len(miruro_uuid) > 20 and not miruro_uuid.isdigit():
             print(f"  {C.YELLOW}⟳{C.RESET} Resolving Miruro UUID to AniList ID...")
             data = api_v1_request(f"anime/{miruro_uuid}")
-            if data and "external_ids" in data and "anilist" in data["external_ids"]:
-                anilist_id = int(data["external_ids"]["anilist"][0])
-                print(f"  {C.GREEN}✔{C.RESET} Resolved to AniList ID: {anilist_id}")
-                return anilist_id, miruro_uuid
-            else:
-                print(f"  {C.RED}✘{C.RESET} Failed to resolve AniList ID for {miruro_uuid}.")
-                return None, miruro_uuid
+            ext_ids = data.get("external_ids") if isinstance(data, dict) else None
+            anilist_raw = ext_ids.get("anilist") if isinstance(ext_ids, dict) else None
+            anilist_val = (
+                anilist_raw[0]
+                if isinstance(anilist_raw, list) and anilist_raw
+                else (anilist_raw if not isinstance(anilist_raw, list) else None)
+            )
+            if anilist_val is not None:
+                try:
+                    anilist_id = int(anilist_val)
+                    print(f"  {C.GREEN}✔{C.RESET} Resolved to AniList ID: {anilist_id}")
+                    return anilist_id, miruro_uuid
+                except (TypeError, ValueError):
+                    pass
+            print(f"  {C.RED}✘{C.RESET} Failed to resolve AniList ID for {miruro_uuid}.")
+            return None, miruro_uuid
                 
         return None, None
 
